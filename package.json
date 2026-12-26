@@ -1,0 +1,9 @@
+{
+  "name": "okbsp-web-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/tree.test.mjs",
+    "demo": "node tests/mock-server.mjs"
+  }
+}

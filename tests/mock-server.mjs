@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 
 const root = new URL('../', import.meta.url);
-const PORT = 8137;
+const PORT = Number(process.env.DEMO_PORT || 8137);
 const home = 'C:\\Users\\Demo\\YandexDisk\\Work\\Кронштейн';
 const json = JSON.stringify({
   version: 2, stamp: '02.12.2026 09:10:41', folder: home + '\\Сборка', home, place: 'Сборка', root: 'Кронштейн.a3d',

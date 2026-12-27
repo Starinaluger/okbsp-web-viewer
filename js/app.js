@@ -1,7 +1,12 @@
 import * as disk from './disk.js';
 import { childrenOf, diskPaths, fmtQty, isTreeFile, parse, SUFFIX } from './tree.js';
 
-const LAST = 'okbsp.last';
+const PROJECTS = 'okbsp.projects';
+const tabs = document.querySelector('nav');
+const bar = document.querySelector('.bar');
+const choose = document.querySelector('#choose');
+const projects = () => JSON.parse(localStorage.getItem(PROJECTS) || '[]');
+const save = paths => localStorage.setItem(PROJECTS, JSON.stringify(paths));
 const main = document.querySelector('main');
 const title = document.querySelector('h1');
 const sub = document.querySelector('#sub');
@@ -17,7 +22,33 @@ function el(tag, props = {}, ...kids) {
 const head = (t, s = '') => { title.textContent = t; sub.textContent = s; };
 const parentDir = p => p.slice(0, p.lastIndexOf('/')) || '/';
 const baseName = p => p.slice(p.lastIndexOf('/') + 1);
-const go = (kind, path) => { location.hash = `#/${kind}${encodeURI(path).replaceAll('#', '%23')}`; };
+const go = (kind, path, root = '') => {
+  location.hash = new URLSearchParams({ kind, path, root }).toString();
+};
+const home = () => { location.hash = ''; };
+
+function showTabs(paths, active, picking = false) {
+  tabs.hidden = picking && !paths.length;
+  tabs.replaceChildren();
+  for (const path of paths) {
+    const selected = path === active;
+    const label = paths.some(p => p !== path && baseName(p) === baseName(path)) ? path : baseName(path);
+    const tab = el('button', { textContent: label, title: path, ariaPressed: String(selected),
+      onclick: () => go('folder', path, path) });
+    tabs.append(tab);
+    if (selected) {
+      tabs.append(el('button', { className: 'close', textContent: '×', ariaLabel: 'Убрать проект из списка',
+        onclick: () => {
+          if (!confirm('Убрать «' + path + '» из списка проектов? Файлы на Диске сохранятся.')) return;
+          save(projects().filter(p => p !== path));
+          home();
+        } }));
+      tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+  if (!picking) tabs.append(el('button', { className: 'plus', ariaLabel: 'Добавить проект',
+    textContent: paths.length ? '+' : '+  Добавить проект', onclick: () => go('pick', '/') }));
+}
 
 function toast(text) {
   document.querySelector('.toast')?.remove();
@@ -28,7 +59,8 @@ function toast(text) {
 
 function showLogin(message = '') {
   turn++;
-  back.hidden = exit.hidden = true;
+  tabs.hidden = bar.hidden = exit.hidden = true;
+  tabs.replaceChildren();
   head('Проекты ОКБСП');
   const box = el('div', { className: 'center' });
   if (message) box.append(el('p', { className: 'error', textContent: message }));
@@ -45,17 +77,46 @@ function showLogin(message = '') {
 async function route() {
   if (!disk.loggedIn()) return showLogin();
   const mine = ++turn;
-  let hash;
-  try { hash = decodeURIComponent(location.hash); } catch { hash = ''; }
-  const [, kind, path] = hash.match(/^#\/([fp])(\/.*)$/) ?? [null, 'f', localStorage.getItem(LAST) || '/'];
+  const params = new URLSearchParams(location.hash.slice(1));
+  const paths = projects();
+  const kind = params.get('kind');
+  const picking = kind === 'pick';
+  const tree = kind === 'tree';
+  const root = params.get('root');
+  const path = params.get('path') || '/';
+  const valid = path.startsWith('/') && !path.split('/').some(p => p === '.' || p === '..');
+  const inside = paths.includes(root) && (path === root || path.startsWith(root + '/'));
   exit.hidden = false;
-  back.hidden = kind === 'f' && path === '/';
-  back.onclick = () => go('f', parentDir(path));
-  head(kind === 'p' ? baseName(path).replace(SUFFIX, '') : path === '/' ? 'Яндекс Диск' : baseName(path));
+  if (!valid || (!picking && !inside)) {
+    if (paths.length) {
+      history.replaceState(null, '', '#' + new URLSearchParams({ kind: 'folder', path: paths[0], root: paths[0] }));
+      return route();
+    }
+    showTabs([], null);
+    bar.hidden = true;
+    main.replaceChildren(el('p', { className: 'center', textContent: 'Выберите папку проекта на Яндекс Диске.' }));
+    return;
+  }
+  showTabs(paths, picking ? null : root, picking);
+  bar.hidden = false;
+  back.hidden = !picking && path === root;
+  back.ariaLabel = picking && path === '/' ? 'Отменить выбор' : 'На уровень выше';
+  back.onclick = picking && path === '/' ? home : () => go(picking ? 'pick' : 'folder', parentDir(path), picking ? '' : root);
+  choose.hidden = true;
+  const caption = picking ? 'Выбор папки' : path === root ? 'Содержимое проекта' : baseName(path);
+  head(tree ? baseName(path).replace(SUFFIX, '') : caption, picking ? (path === '/' ? 'Яндекс Диск' : path) : '');
   main.replaceChildren(el('p', { className: 'center', textContent: 'Загрузка…' }));
   try {
-    const view = kind === 'p' ? await project(path) : await folder(path);
+    const view = tree ? await project(path) : await folder(path, picking, root);
     if (mine !== turn) return;
+    if (picking && path !== '/') {
+      choose.hidden = false;
+      choose.textContent = paths.includes(path) ? 'Открыть проект' : 'Выбрать папку';
+      choose.onclick = () => {
+        save([...new Set([...projects(), path])]);
+        go('folder', path, path);
+      };
+    }
     if (view.head) head(...view.head);
     main.replaceChildren(view.node);
     scrollTo(0, 0);
@@ -68,33 +129,86 @@ async function route() {
   }
 }
 
-async function folder(path) {
+async function folder(path, picking, root) {
   const items = await disk.list(path);
   const join = name => (path === '/' ? '' : path) + '/' + name;
   const node = el('div');
   const line = (icon, text, note, onclick) => node.append(el('button', { className: 'line', onclick },
     el('span', { className: 'icon ' + icon, ariaHidden: 'true' }),
     el('span', { className: 'text' }, text, ...(note ? [el('small', { textContent: note })] : []))));
-  for (const f of items.filter(i => i.type === 'file' && isTreeFile(i.name)))
-    line('asm', f.name.normalize('NFC').replace(SUFFIX, ''), 'Открыть структуру', () => go('p', join(f.name)));
-  for (const d of items.filter(i => i.type === 'dir')) line('dir', d.name, '', () => go('f', join(d.name)));
-  if (!node.children.length) node.append(el('p', { className: 'center', textContent: 'Здесь нет папок и файлов структуры.' }));
+  const structures = items.filter(i => i.type === 'file' && isTreeFile(i.name));
+  if (!picking) for (const f of structures)
+    line('asm', f.name.normalize('NFC').replace(SUFFIX, ''), 'Структура проекта', () => go('tree', join(f.name), root));
+  for (const d of items.filter(i => i.type === 'dir'))
+    line('dir', d.name, '', () => go(picking ? 'pick' : 'folder', join(d.name), root));
+  if (!picking) for (const f of items.filter(i => i.type === 'file' && /\.pdf$/i.test(i.name)))
+    line('file', f.name, '', () => openPdf(join(f.name)));
+  if (picking && structures.length) node.prepend(el('p', { className: 'hint', textContent: 'В папке есть структура проекта' }));
+  if (!node.children.length) node.append(el('p', { className: 'center', textContent: picking ? 'Нет вложенных папок.' : 'Здесь нет подпапок, структур и PDF.' }));
   return { node };
+}
+
+function badge(type, depth, branch) {
+  const [style, text] = !depth && (branch || /сбор|^сб$/i.test(type)) ? ['root', 'СБ']
+    : branch || /сбор|^сб$/i.test(type) ? ['asm', 'Под.']
+    : /креп[её]ж/i.test(type) ? ['fast', 'Крепёж']
+    : /пки|покуп/i.test(type) ? ['buy', 'ПКИ']
+    : /детал/i.test(type) ? ['part', 'Дет.'] : ['root', type || '—'];
+  return el('span', { className: 'tag ' + style, textContent: text, title: type });
+}
+
+function columnHeaders() {
+  const key = 'okbsp.vertical';
+  const columns = el('div', { className: 'columns' });
+  const labels = ['Наименование\nОбозначение', 'PDF', 'Кол.'];
+  const menu = el('div', { className: 'orientation', popover: 'auto' });
+  const cells = labels.map(label => el('button', { textContent: label, title: 'Направление заголовка' }));
+  const apply = flags => cells.forEach((cell, i) => cell.classList.toggle('vertical', !!flags[i]));
+  apply(JSON.parse(localStorage.getItem(key) || '[]'));
+  cells.forEach((cell, index) => {
+    let timer;
+    const cancel = () => clearTimeout(timer);
+    const open = () => {
+      cancel();
+      if (menu.matches(':popover-open')) return;
+      const current = cells.map(c => c.classList.contains('vertical'));
+      const action = (text, flags) => el('button', { textContent: text, onclick: () => {
+        apply(flags);
+        localStorage.setItem(key, JSON.stringify(flags));
+        menu.hidePopover();
+        cell.focus({ preventScroll: true });
+      } });
+      menu.replaceChildren(
+        action(current[index] ? 'Заголовок горизонтально' : 'Заголовок вертикально',
+          current.map((flag, i) => i === index ? !flag : flag)),
+        action('Все вертикально', cells.map(() => true)),
+        action('Все горизонтально', cells.map(() => false)));
+      menu.showPopover();
+      const rect = cell.getBoundingClientRect();
+      menu.style.left = Math.max(4, Math.min(rect.left, innerWidth - menu.offsetWidth - 4)) + 'px';
+      menu.style.top = Math.max(4, Math.min(rect.bottom, innerHeight - menu.offsetHeight - 4)) + 'px';
+      menu.firstChild.focus({ preventScroll: true });
+    };
+    cell.oncontextmenu = e => { e.preventDefault(); open(); };
+    cell.onpointerdown = e => { if (e.pointerType === 'touch') timer = setTimeout(open, 500); };
+    cell.onpointercancel = cell.onpointerup = cell.onpointerleave = cancel;
+    cell.onclick = e => { if (e.detail === 0) open(); };
+  });
+  columns.append(...cells, menu);
+  return columns;
 }
 
 async function project(path) {
   const tree = parse(await disk.readText(path));
-  localStorage.setItem(LAST, parentDir(path));
   const kids = childrenOf(tree.rows);
   const toDisk = diskPaths(tree, parentDir(path));
-  const node = el('div');
+  const node = el('div', { className: 'structure' }, columnHeaders());
 
   function add(into, r, depth) {
     const children = kids(r.id);
-    const branch = el('div', { hidden: true });
+    const branch = el('div', { hidden: true, className: depth < 6 ? 'branch' : '' });
     let filled = false;
     const row = el('div', { className: 'row' });
-    row.style.paddingLeft = Math.min(depth, 8) * 14 + 'px';
     const text = el('span', { className: 'text' }, r.name || r.mark,
       ...(r.mark && r.name && r.mark !== r.name ? [el('small', { textContent: r.mark })] : []));
     const toggle = open => {
@@ -105,14 +219,16 @@ async function project(path) {
     const name = children.length
       ? el('button', { className: 'name', onclick: () => toggle(branch.hidden) }, el('span', { className: 'arrow', ariaHidden: 'true' }), text)
       : el('div', { className: 'name' }, el('span', { className: 'arrow none' }), text);
+    name.insertBefore(badge(r.type, depth, children.length), text);
     row.append(name);
     if (r.pdf.length) row.append(el('button', { className: 'pdf', textContent: 'PDF', ariaLabel: 'PDF: ' + (r.name || r.mark), onclick: () => choosePdf(r, toDisk) }));
-    row.append(el('span', { className: 'qty', textContent: '×' + fmtQty(r.qty) }));
-    into.append(row, branch);
+    else row.append(el('span', { className: 'empty' }));
+    row.append(el('span', { className: 'qty', textContent: fmtQty(r.qty) }));
+    into.append(el('div', { className: 'item' }, row, branch));
     if (children.length) toggle(depth === 0);
   }
   for (const r of kids(null)) add(node, r, 0);
-  if (!node.children.length) node.append(el('p', { className: 'center', textContent: 'В структуре нет позиций.' }));
+  if (!kids(null).length) node.replaceChildren(el('p', { className: 'center', textContent: 'В структуре нет позиций.' }));
   const root = kids(null)[0];
   return { node, head: [root?.name || baseName(path).replace(SUFFIX, ''), tree.stamp ? 'Структура от ' + tree.stamp : ''] };
 }
@@ -145,7 +261,7 @@ async function openPdf(path) {
   }
 }
 
-exit.onclick = () => { disk.logout(); localStorage.removeItem(LAST); history.replaceState(null, '', location.pathname); showLogin(); };
+exit.onclick = () => { disk.logout(); localStorage.removeItem(PROJECTS); localStorage.removeItem('okbsp.last'); history.replaceState(null, '', location.pathname); showLogin(); };
 const problem = disk.finishLogin();
 addEventListener('hashchange', route);
 if (problem) showLogin(problem); else route();

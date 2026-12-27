@@ -11,16 +11,18 @@ const home = 'C:\\Users\\Demo\\YandexDisk\\Work\\Кронштейн';
 const json = JSON.stringify({
   version: 2, stamp: '02.12.2026 09:10:41', folder: home + '\\Сборка', home, place: 'Сборка', root: 'Кронштейн.a3d',
   rows: [
-    { id: 0, parent: null, name: 'Кронштейн настенный', mark: 'ОКБСП.402000.000', type: 'Сборка', qty: 1, pdf: ['Кронштейн СБ.pdf', 'Кронштейн СП.pdf'] },
-    { id: 1, parent: 0, name: 'Рама', mark: 'ОКБСП.402000.100', type: 'Сборка', qty: 1, pdf: [] },
-    { id: 2, parent: 1, name: 'Основание', mark: 'ОКБСП.402000.101', type: 'Деталь', qty: 1, pdf: ['Основание №1 #2.pdf'] },
+    { id: 0, parent: null, name: 'Кронштейн настенный', mark: 'ОКБСП.402000.000', type: 'Сборка', qty: 1, file: 'Кронштейн.a3d', docs: ['Кронштейн.cdw'], pdf: ['Кронштейн СП.pdf', 'ОКБСП.402000.000СБ Кронштейн.pdf'] },
+    { id: 1, parent: 0, name: 'Рама', mark: 'ОКБСП.402000.100', type: 'Сборка', qty: 1, file: 'Рама.a3d', docs: ['Рама.cdw'], pdf: [] },
+    { id: 2, parent: 1, name: 'Основание', mark: 'ОКБСП.402000.101', type: 'Деталь', qty: 1, file: 'Основание.m3d', docs: ['Основание.cdw'], pdf: ['Основание №1 #2.pdf'] },
+    { id: 6, parent: 1, name: 'Клей', mark: '', type: 'Деталь', qty: 1, file: '', docs: [], pdf: [] },
+    { id: 7, parent: 1, name: 'Винт М3', mark: '', type: 'Крепёж', qty: 12, file: '', docs: [], pdf: [] },
     { id: 3, parent: 0, name: 'Ребро', mark: 'ОКБСП.402000.002', type: 'Деталь', qty: 2.5, pdf: ['C:\\Users\\Demo\\YandexDisk\\Work\\Общие\\Ребро.pdf'] },
     { id: 4, parent: 0, name: 'Крышка', mark: '', type: 'Деталь', qty: 1, pdf: ['D:\\Архив\\Крышка.pdf'] },
     { id: 5, parent: 0, name: 'Скрытая', mark: '', type: 'Деталь', qty: 1, excluded: true, pdf: [] },
   ],
 });
 const TREE = '/Work/Кронштейн/Кронштейн · структура ОКБСП.json';
-const files = new Set([TREE, '/Work/Кронштейн/Сборка/Кронштейн СБ.pdf', '/Work/Кронштейн/Сборка/Кронштейн СП.pdf',
+const files = new Set([TREE, '/Work/Кронштейн/Сборка/ОКБСП.402000.000СБ Кронштейн.pdf', '/Work/Кронштейн/Сборка/Кронштейн СП.pdf',
   '/Work/Кронштейн/Сборка/Основание №1 #2.pdf', '/Work/Общие/Ребро.pdf']);
 const types = { html: 'text/html', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm' };
 

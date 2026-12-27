@@ -1,12 +1,13 @@
 import * as disk from './disk.js';
 import { openViewer } from './pdf.js';
-import { childrenOf, diskPaths, fmtQty, isTreeFile, parse, SUFFIX } from './tree.js';
+import { childrenOf, diskPaths, fmtQty, isTreeFile, mainPdf, matcher, modelLabel, parse, pdfLabel, SUFFIX, typeLabel } from './tree.js';
 
 const PROJECTS = 'okbsp.projects';
 const tabs = document.querySelector('nav');
 const bar = document.querySelector('.bar');
 const choose = document.querySelector('#choose');
 const browse = document.querySelector('#browse');
+const search = document.querySelector('#search');
 const projects = () => JSON.parse(localStorage.getItem(PROJECTS) || '[]');
 const save = paths => localStorage.setItem(PROJECTS, JSON.stringify(paths));
 const main = document.querySelector('main');
@@ -61,7 +62,7 @@ function toast(text) {
 
 function showLogin(message = '') {
   turn++;
-  tabs.hidden = bar.hidden = exit.hidden = true;
+  tabs.hidden = bar.hidden = exit.hidden = search.hidden = true;
   tabs.replaceChildren();
   head('Проекты ОКБСП');
   const box = el('div', { className: 'center' });
@@ -79,6 +80,8 @@ function showLogin(message = '') {
 async function route() {
   if (!disk.loggedIn()) return showLogin();
   const mine = ++turn;
+  search.hidden = true;
+  search.value = '';
   const params = new URLSearchParams(location.hash.slice(1));
   const paths = projects();
   const kind = params.get('kind');
@@ -127,6 +130,8 @@ async function route() {
     }
     if (view.head) head(...view.head);
     main.replaceChildren(view.node);
+    search.hidden = !view.find;
+    search.oninput = () => view.find(search.value);
     scrollTo(0, 0);
   } catch (e) {
     if (mine !== turn) return;
@@ -168,19 +173,15 @@ async function folder(path, picking, root) {
   return { node };
 }
 
-function badge(type, depth, branch) {
-  const [style, text] = !depth && (branch || /сбор|^сб$/i.test(type)) ? ['root', 'СБ']
-    : branch || /сбор|^сб$/i.test(type) ? ['asm', 'Под.']
-    : /креп[её]ж/i.test(type) ? ['fast', 'Крепёж']
-    : /пки|покуп/i.test(type) ? ['buy', 'ПКИ']
-    : /детал/i.test(type) ? ['part', 'Дет.'] : ['root', type || '—'];
-  return el('span', { className: 'tag ' + style, textContent: text, title: type });
+function badge(r, top) {
+  const style = { 'Сборка': top ? 'root' : 'asm', 'Крепёж': 'fast', 'ПКИ': 'buy', 'Деталь': 'part' }[r.type] ?? 'root';
+  return el('span', { className: 'cell' }, el('span', { className: 'tag ' + style, textContent: typeLabel(r, top), title: r.type }));
 }
 
 function columnHeaders() {
-  const key = 'okbsp.vertical';
+  const key = 'okbsp.vertical.v2'; // Набор столбцов изменился, прежняя запись не подходит.
   const columns = el('div', { className: 'columns' });
-  const labels = ['Наименование\nОбозначение', 'PDF', 'Кол.'];
+  const labels = ['Наименование\nОбозначение', 'Тип', 'PDF', '3D', 'Кол.'];
   const menu = el('div', { className: 'orientation', popover: 'auto' });
   const cells = labels.map(label => el('button', { textContent: label, title: 'Направление заголовка' }));
   const apply = flags => cells.forEach((cell, i) => cell.classList.toggle('vertical', !!flags[i]));
@@ -222,42 +223,77 @@ async function project(path) {
   const tree = parse(await disk.readText(path));
   const kids = childrenOf(tree.rows);
   const toDisk = diskPaths(tree, parentDir(path));
-  const node = el('div', { className: 'structure' }, columnHeaders());
+  const body = el('div');
+  const results = el('div', { hidden: true });
+  const node = el('div', { className: 'structure' }, columnHeaders(), body, results);
+  const all = [];
+
+  const subtitle = r => r.name && r.mark !== r.name ? r.mark : '';
+  /** Строка таблицы. Нажатие открывает PDF, у сборки без PDF раскрывает состав. */
+  function line(r, { top = false, lead, toggle, note = subtitle(r) }) {
+    const label = r.name || r.mark;
+    const pdf = mainPdf(r);
+    const act = () => {
+      if (pdf) openPdf(toDisk(pdf));
+      else if (toggle) toggle();
+      else toast(r.cdw ? 'PDF нет, есть только чертёж КОМПАС (CDW).' : 'У позиции нет чертежа.');
+    };
+    const text = el('span', { className: 'text' }, label, ...(note ? [el('small', { textContent: note })] : []));
+    const cell = (value, style, title) => el('span', { className: 'cell ' + style, textContent: value, title });
+    const doc = r.pdf.length > 1
+      ? el('button', { className: 'cell pdf', textContent: 'PDF\n' + r.pdf.length + ' шт', ariaLabel: 'Выбрать PDF: ' + label,
+        onclick: e => { e.stopPropagation(); choosePdf(r, toDisk); } })
+      : pdf ? cell('PDF', 'pdf', 'Есть PDF') : r.cdw ? cell('CDW', 'cdw', 'Есть чертёж КОМПАС, PDF нет') : cell('—', 'no', 'Чертежа нет');
+    const model = modelLabel(r);
+    return el('div', { className: 'row' + (pdf || toggle ? ' active' : ''), onclick: act }, lead,
+      el('button', { className: 'name' + (toggle ? ' group' : ''), title: pdf ? 'Открыть PDF' : '' }, text),
+      badge(r, top), doc,
+      cell(model, model === '3D' ? 'model' : 'no', model === '3D' ? 'Есть 3D-модель' : 'Нет файла 3D-модели'),
+      cell(fmtQty(r.qty), 'qty', 'Количество в сборке'));
+  }
 
   function add(into, r, depth) {
     const children = kids(r.id);
     const branch = el('div', { hidden: true, className: depth < 6 ? 'branch' : '' });
     let filled = false;
-    const row = el('div', { className: 'row' });
-    const text = el('span', { className: 'text' }, r.name || r.mark,
-      ...(r.mark && r.name && r.mark !== r.name ? [el('small', { textContent: r.mark })] : []));
-    const toggle = open => {
+    const open = show => {
       if (!filled) { filled = true; for (const c of children) add(branch, c, depth + 1); }
-      branch.hidden = !open;
-      name.ariaExpanded = String(open);
+      branch.hidden = !show;
+      lead.ariaExpanded = String(show);
+      lead.ariaLabel = (show ? 'Свернуть: ' : 'Раскрыть: ') + (r.name || r.mark);
     };
-    const name = children.length
-      ? el('button', { className: 'name', onclick: () => toggle(branch.hidden) }, el('span', { className: 'arrow', ariaHidden: 'true' }), text)
-      : el('div', { className: 'name' }, el('span', { className: 'arrow none' }), text);
-    name.insertBefore(badge(r.type, depth, children.length), text);
-    row.append(name);
-    if (r.pdf.length) row.append(el('button', { className: 'pdf', textContent: 'PDF', ariaLabel: 'PDF: ' + (r.name || r.mark), onclick: () => choosePdf(r, toDisk) }));
-    else row.append(el('span', { className: 'empty' }));
-    row.append(el('span', { className: 'qty', textContent: fmtQty(r.qty) }));
-    into.append(el('div', { className: 'item' }, row, branch));
-    if (children.length) toggle(depth === 0);
+    const toggle = children.length ? () => open(branch.hidden) : null;
+    const lead = toggle
+      ? el('button', { className: 'arrow', onclick: e => { e.stopPropagation(); toggle(); } })
+      : el('span', { className: 'arrow none' });
+    into.append(el('div', { className: 'item' }, line(r, { top: !depth, lead, toggle }), branch));
+    if (toggle) open(depth === 0);
   }
-  for (const r of kids(null)) add(node, r, 0);
-  if (!kids(null).length) node.replaceChildren(el('p', { className: 'center', textContent: 'В структуре нет позиций.' }));
+  (function walk(id, parent) { for (const r of kids(id)) { all.push({ r, parent }); walk(r.id, r); } })(null, null);
+  for (const r of kids(null)) add(body, r, 0);
+  if (!all.length) node.replaceChildren(el('p', { className: 'center', textContent: 'В структуре нет позиций.' }));
+
+  function find(query) {
+    const match = matcher(query);
+    body.hidden = !!match;
+    results.hidden = !match;
+    if (!match) return results.replaceChildren();
+    const found = all.filter(x => match(x.r));
+    const LIMIT = 200;
+    results.replaceChildren(
+      el('p', { className: 'hint', role: 'status', textContent: found.length > LIMIT ? `Найдено: ${found.length}, показаны первые ${LIMIT}` : 'Найдено: ' + found.length }),
+      ...found.slice(0, LIMIT).map(({ r, parent }) => line(r, { top: !parent, lead: el('span', { className: 'arrow none' }),
+        note: [subtitle(r), parent ? 'в: ' + (parent.name || parent.mark) : ''].filter(Boolean).join(' · ') })));
+    scrollTo(0, 0);
+  }
   const root = kids(null)[0];
-  return { node, head: [root?.name || baseName(path).replace(SUFFIX, ''), tree.stamp ? 'Структура от ' + tree.stamp : ''] };
+  return { node, find: all.length ? find : null, head: [root?.name || baseName(path).replace(SUFFIX, ''), tree.stamp ? 'Структура от ' + tree.stamp : ''] };
 }
 
 function choosePdf(r, toDisk) {
-  if (r.pdf.length === 1) return openPdf(toDisk(r.pdf[0]));
   const dialog = el('dialog', { onclose: () => dialog.remove() }, el('h2', { textContent: r.name || r.mark }));
   for (const p of r.pdf) dialog.append(el('button', {
-    className: 'line', textContent: p.split(/[\\/]/).pop(),
+    className: 'line', textContent: (pdfLabel(r, p) && pdfLabel(r, p) + ' · ') + p.split(/[\\/]/).pop(),
     onclick: () => { dialog.close(); openPdf(toDisk(p)); },
   }));
   dialog.append(el('button', { className: 'line', textContent: 'Закрыть', onclick: () => dialog.close() }));

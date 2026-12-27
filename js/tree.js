@@ -13,6 +13,7 @@ export function parse(text) {
     id: String(r.id ?? i), parent: r.parent == null ? null : String(r.parent),
     name: r.name || '', mark: r.mark || '', type: r.type || '', qty: r.qty ?? 1,
     excluded: !!r.excluded, pdf: (r.pdf || []).filter(Boolean),
+    file: fileName(r.file || ''), cdw: (r.docs || []).some(d => /\.cdw$/i.test(d)),
   }));
   return { stamp: o.stamp || '', folder: o.folder || '', home: o.home || '', rows };
 }
@@ -28,6 +29,52 @@ export function childrenOf(rows) {
     map.get(p).push(r);
   }
   return id => map.get(id) ?? [];
+}
+
+/** Короткая подпись типа, как в настольном менеджере. */
+export function typeLabel(r, top) {
+  if (/^сбор/i.test(r.type)) return top ? 'СБ' : 'Под.';
+  return { 'Деталь': 'Дет.', 'Крепёж': 'Креп.', 'ПКИ': 'ПКИ' }[r.type] ?? (r.type || '—');
+}
+
+/**
+ * 3D-модель позиции: '3D', 'вирт.' или '—'. Признака виртуальной детали в JSON нет: так считается деталь без файла модели.
+ * У крепежа и ПКИ без файла модель обычно библиотечная, поэтому для них прочерк.
+ */
+export const modelLabel = r => r.file ? '3D' : r.type === 'Деталь' ? 'вирт.' : '—';
+
+const fileName = p => p.split(/[\\/]/).pop().normalize('NFC');
+
+const stem = n => n.replace(/\.\w+$/, '');
+
+/** Обозначения, с которых могут начинаться файлы позиции: из штампа и внутренний индекс из имени модели. Они часто разные. */
+function marks(r) {
+  const index = r.file.match(/^\S*?\d\S*?(?=[\s-]\D|\.\w+$)/)?.[0] ?? '';
+  return [r.mark.normalize('NFC'), index].filter(Boolean);
+}
+/** 3 — свой сборочный чертёж, 2 — свой документ (2.5, если назван как модель), 1 — похожее обозначение (АШСД.12 вместо АШСД.1, ГЧ, УЧ), 0 — чужой. */
+function rank(r, p) {
+  const n = fileName(p);
+  return Math.max(0, ...marks(r).filter(m => n.startsWith(m)).map(m => {
+    const rest = n.slice(m.length);
+    return /^\s?СБ(?![А-ЯЁа-яё])/.test(rest) ? 3 : /^[\dА-ЯЁA-Z]/.test(rest) ? 1 : stem(n) === stem(r.file) ? 2.5 : 2;
+  }));
+}
+const isAssemblyDrawing = (r, p) => rank(r, p) === 3;
+/** Подпись PDF сборки в списке: СБ или СП. Спецификация — свой документ без букв рядом со сборочным чертежом. */
+export function pdfLabel(r, p) {
+  if (isAssemblyDrawing(r, p)) return 'СБ';
+  return /^сбор/i.test(r.type) && rank(r, p) >= 2 && r.pdf.some(x => isAssemblyDrawing(r, x)) ? 'СП' : '';
+}
+
+/** PDF, который открывается нажатием на строку: свой чертёж важнее чужого, сборочный важнее спецификации. */
+export const mainPdf = r => r.pdf.reduce((best, p) => best === null || rank(r, p) > rank(r, best) ? p : best, null);
+
+const plain = s => s.normalize('NFC').toLowerCase().replaceAll('ё', 'е');
+/** Поиск: все слова запроса должны быть в наименовании, обозначении или имени файла модели. */
+export function matcher(query) {
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  return words.length ? r => { const t = plain(r.name + ' ' + r.mark + ' ' + r.file); return words.every(w => t.includes(w)); } : null;
 }
 
 const parts = p => p.split(/[\\/]+/).filter(s => s && s !== '.');

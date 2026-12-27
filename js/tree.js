@@ -33,15 +33,35 @@ export function childrenOf(rows) {
 
 /** Короткая подпись типа, как в настольном менеджере. */
 export function typeLabel(r, top) {
-  if (/^сбор/i.test(r.type)) return top ? 'СБ' : 'Под.';
-  return { 'Деталь': 'Дет.', 'Крепёж': 'Креп.', 'ПКИ': 'ПКИ' }[r.type] ?? (r.type || '—');
+  if (/^сбор/i.test(r.type)) return top ? 'СБ' : 'Под';
+  return { 'Деталь': 'Дет', 'Крепёж': 'Креп', 'ПКИ': 'ПКИ' }[r.type] ?? (r.type || '—');
 }
 
 /**
- * 3D-модель позиции: '3D', 'вирт.' или '—'. Признака виртуальной детали в JSON нет: так считается деталь без файла модели.
- * У крепежа и ПКИ без файла модель обычно библиотечная, поэтому для них прочерк.
+ * Признака виртуальной детали в JSON нет: виртуальной считается деталь без файла модели.
+ * У крепежа и ПКИ без файла модель обычно библиотечная.
  */
-export const modelLabel = r => r.file ? '3D' : r.type === 'Деталь' ? 'вирт.' : '—';
+export const isVirtual = r => !r.file && r.type === 'Деталь';
+
+/** Порядок групп внутри сборки, как настроен в менеджере («Порядок в дереве»). Внутри группы — порядок КОМПАСа. */
+const GROUPS = ['Спецификация', 'Деталь', 'ПКИ', 'Крепёж', 'Сборка'];
+export const branchOrder = rows => rows.slice().sort((a, b) => GROUPS.indexOf(a.type) - GROUPS.indexOf(b.type));
+
+/** Внутренний индекс из имени файла модели: АШСД.09.00.01. */
+export const shortIndex = r => r.file.match(/^[А-ЯЁA-Z]{2,}\.[\dА-ЯЁA-Z.-]*\d(?![\dА-ЯЁа-яёA-Za-z])/)?.[0] ?? '';
+/** Обозначение для показа: внутренний индекс или децимальный номер, а без нужного — другое. */
+export const designation = (r, decimal) => (decimal ? r.mark || shortIndex(r) : shortIndex(r) || r.mark);
+
+const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
+/** Сравнение для сортировки по столбцу, как compareTable60 в менеджере: пустые значения всегда в конце. */
+export function compareBy(key, direction, decimal) {
+  const get = { name: r => r.name || r.mark, mark: r => designation(r, decimal), type: r => r.type, qty: r => r.qty }[key];
+  return (a, b) => {
+    const x = get(a), y = get(b), blank = v => v == null || v === '' || v === '—';
+    if (blank(x) || blank(y)) return Number(blank(x)) - Number(blank(y));
+    return direction * (key === 'qty' ? x - y : collator.compare(x, y));
+  };
+}
 
 const fileName = p => p.split(/[\\/]/).pop().normalize('NFC');
 

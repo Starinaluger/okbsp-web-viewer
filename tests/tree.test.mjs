@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { childrenOf, diskPaths, isTreeFile, mainPdf, matcher, modelLabel, parse, pdfLabel, typeLabel } from '../js/tree.js';
+import { branchOrder, childrenOf, compareBy, designation, diskPaths, isTreeFile, isVirtual, mainPdf, matcher, parse, pdfLabel, typeLabel } from '../js/tree.js';
 
 const home = 'C:\\Users\\Ivan\\YandexDisk\\Work\\PROJECTS\\17_Demo';
 const tree = { home, folder: home + '\\01 РКД' };
@@ -60,9 +60,28 @@ test('подписи СБ и СП, PDF с именем модели', () => {
 });
 test('тип и 3D-модель', () => {
   const [a, b, c] = parse(JSON.stringify({ rows: [{ type: 'Сборка', file: 'a.a3d', docs: ['a.CDW'] }, { type: 'Деталь', file: '' }, { type: 'Крепёж' }] })).rows;
-  assert.deepEqual([typeLabel(a, true), typeLabel(a, false), typeLabel(b), typeLabel(c)], ['СБ', 'Под.', 'Дет.', 'Креп.']);
-  assert.deepEqual([a, b, c].map(modelLabel), ['3D', 'вирт.', '—']);
+  assert.deepEqual([typeLabel(a, true), typeLabel(a, false), typeLabel(b), typeLabel(c)], ['СБ', 'Под', 'Дет', 'Креп']);
+  assert.deepEqual([a, b, c].map(isVirtual), [false, true, false]);
   assert.deepEqual([a.cdw, b.cdw], [true, false]);
+});
+test('порядок групп как в менеджере, внутри группы как в КОМПАСе', () => {
+  const rows = [['Сборка', 'с1'], ['Крепёж', 'к1'], ['Деталь', 'д2'], ['ПКИ', 'п1'], ['Деталь', 'д1'], ['Сборка', 'с2']].map(([type, name]) => ({ type, name }));
+  assert.deepEqual(branchOrder(rows).map(r => r.name), ['д2', 'д1', 'п1', 'к1', 'с1', 'с2']);
+});
+test('сортировка по столбцу: числа по значению, пустые в конце', () => {
+  const rows = [['Винт М10', ''], ['Винт М3', 'АБ.2'], ['болт', 'АБ.10']].map(([name, mark], i) => ({ name, mark, file: '', type: '', qty: [2, 10, 1][i] }));
+  const by = (k, d) => rows.slice().sort(compareBy(k, d, false)).map(r => r.name);
+  assert.deepEqual(by('name', 1), ['болт', 'Винт М3', 'Винт М10']);
+  assert.deepEqual(by('mark', 1), ['Винт М3', 'болт', 'Винт М10']);
+  assert.deepEqual(by('mark', -1), ['болт', 'Винт М3', 'Винт М10']);
+  assert.deepEqual(by('qty', -1), ['Винт М3', 'Винт М10', 'болт']);
+});
+test('внутренний индекс и децимальный номер', () => {
+  const r = { mark: 'АБВГ.731113.010', file: 'АБВГ.09.00.01 Корпус.m3d' };
+  assert.equal(designation(r, false), 'АБВГ.09.00.01');
+  assert.equal(designation(r, true), 'АБВГ.731113.010');
+  assert.equal(designation({ mark: 'X', file: 'Гайка М4.m3d' }, false), 'X');
+  assert.equal(designation({ mark: '', file: 'АБВГ.21.Т1.00.13-Плита.m3d' }, true), 'АБВГ.21.Т1.00.13');
 });
 test('поиск по всем словам, без учёта регистра и ё', () => {
   const r = { name: 'Кожух тёплый', mark: 'АБ.17.01', file: 'АБ.99 Кожух.m3d' };

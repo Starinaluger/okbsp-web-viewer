@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#cbd1db">
+<meta name="theme-color" content="#1c2826">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; font-src 'self' data: blob:; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://*.yandex.ru https://*.yandex.net; base-uri 'none'; form-action 'none'">
 <title>Проекты ОКБСП</title>
 <link rel="icon" href="data:,">
@@ -23,7 +23,10 @@
   <button id="browse" hidden>Папки</button>
   <button id="choose" hidden>Выбрать папку</button>
   </div>
-  <input id="search" type="search" placeholder="Поиск: наименование или обозначение" aria-label="Поиск по структуре" autocomplete="off" enterkeyhint="search" hidden>
+  <div class="finder" hidden>
+    <input id="search" type="search" placeholder="Поиск" aria-label="Поиск по наименованию, обозначению и имени файла" autocomplete="off" enterkeyhint="search">
+    <button id="number" title="Показывать внутренний индекс или децимальный номер">Внутр.</button>
+  </div>
 </header>
 <main></main>
 <script type="module" src="js/app.js"></script>

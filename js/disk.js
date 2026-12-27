@@ -72,7 +72,7 @@ export async function link(path) {
   return (await api('/resources/download', { path: 'disk:' + path })).href;
 }
 
-export async function readText(path) {
+async function load(path) {
   const href = await link(path);
   let r;
   try {
@@ -81,5 +81,7 @@ export async function readText(path) {
     throw new Error('Список файлов доступен, но содержимое файла загрузить не удалось: пропала связь или Яндекс не разрешил загрузку в страницу (CORS).');
   }
   if (!r.ok) throw new Error('Файл не загрузился: ' + r.status);
-  return r.text();
+  return r;
 }
+export const readText = async path => (await load(path)).text();
+export const readBytes = async path => (await load(path)).arrayBuffer();

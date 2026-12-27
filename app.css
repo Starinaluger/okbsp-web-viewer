@@ -84,7 +84,21 @@ button.name .text { font-weight:bold }
 @media (hover:hover) { button:hover,.row:has(button:hover) { background:#edf1f7 } }
 .line:active,.row:active { background:var(--selected) }
 .error { color:var(--red) }
-.toast { position:fixed; left:12px; right:12px; bottom:16px; max-width:600px; margin:auto; padding:12px; background:#24324b; color:white }
+.viewer { position:fixed; inset:0; z-index:5; display:flex; flex-direction:column; background:#8b8f95 }
+.viewer-bar { display:flex; align-items:center; gap:6px; min-height:46px; padding:2px 4px; background:var(--bar); border-bottom:1px solid var(--line) }
+.viewer-bar strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.viewer-bar button { flex:none; width:44px; padding:0; font:22px/1 Arial }
+.viewer-bar .back { border:0; background:transparent; box-shadow:none; font-size:28px; color:var(--accent) }
+.viewer-bar button:disabled { color:#a5a5a0 }
+.pages { flex:none; font-size:13px; font-variant-numeric:tabular-nums }
+.scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; touch-action:pan-x pan-y; outline:0 }
+.sheets { width:max-content; min-width:100%; padding:6px }
+.sheets>.center { background:white }
+.sheet { position:relative; margin:0 auto 6px; background:white; overflow:hidden }
+.sheet canvas { position:absolute; display:block }
+.sheet .whole { inset:0; width:100%; height:100% }
+.sheet .detail { z-index:1 }
+.toast { z-index:6; position:fixed; left:12px; right:12px; bottom:16px; max-width:600px; margin:auto; padding:12px; background:#24324b; color:white }
 dialog { width:min(460px,94vw); padding:0; border:1px solid #676e77 }
 dialog::backdrop { background:#17213666 }
 dialog h2 { margin:0; padding:10px; font-size:14px; background:#cbd1db; overflow-wrap:anywhere }

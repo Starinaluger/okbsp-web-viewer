@@ -1,10 +1,12 @@
 import * as disk from './disk.js';
+import { openViewer } from './pdf.js';
 import { childrenOf, diskPaths, fmtQty, isTreeFile, parse, SUFFIX } from './tree.js';
 
 const PROJECTS = 'okbsp.projects';
 const tabs = document.querySelector('nav');
 const bar = document.querySelector('.bar');
 const choose = document.querySelector('#choose');
+const browse = document.querySelector('#browse');
 const projects = () => JSON.parse(localStorage.getItem(PROJECTS) || '[]');
 const save = paths => localStorage.setItem(PROJECTS, JSON.stringify(paths));
 const main = document.querySelector('main');
@@ -34,7 +36,7 @@ function showTabs(paths, active, picking = false) {
     const selected = path === active;
     const label = paths.some(p => p !== path && baseName(p) === baseName(path)) ? path : baseName(path);
     const tab = el('button', { textContent: label, title: path, ariaPressed: String(selected),
-      onclick: () => go('folder', path, path) });
+      onclick: () => go('project', path, path) });
     tabs.append(tab);
     if (selected) {
       tabs.append(el('button', { className: 'close', textContent: '×', ariaLabel: 'Убрать проект из списка',
@@ -82,6 +84,7 @@ async function route() {
   const kind = params.get('kind');
   const picking = kind === 'pick';
   const tree = kind === 'tree';
+  const start = kind === 'project';
   const root = params.get('root');
   const path = params.get('path') || '/';
   const valid = path.startsWith('/') && !path.split('/').some(p => p === '.' || p === '..');
@@ -89,7 +92,7 @@ async function route() {
   exit.hidden = false;
   if (!valid || (!picking && !inside)) {
     if (paths.length) {
-      history.replaceState(null, '', '#' + new URLSearchParams({ kind: 'folder', path: paths[0], root: paths[0] }));
+      history.replaceState(null, '', '#' + new URLSearchParams({ kind: 'project', path: paths[0], root: paths[0] }));
       return route();
     }
     showTabs([], null);
@@ -99,22 +102,27 @@ async function route() {
   }
   showTabs(paths, picking ? null : root, picking);
   bar.hidden = false;
+  // Из структуры, лежащей в папке проекта, «Назад» ведёт к её началу, а не к списку папок.
+  const up = parentDir(path);
   back.hidden = !picking && path === root;
   back.ariaLabel = picking && path === '/' ? 'Отменить выбор' : 'На уровень выше';
-  back.onclick = picking && path === '/' ? home : () => go(picking ? 'pick' : 'folder', parentDir(path), picking ? '' : root);
+  back.onclick = picking && path === '/' ? home : () => go(picking ? 'pick' : tree && up === root ? 'project' : 'folder', up, picking ? '' : root);
   choose.hidden = true;
+  browse.hidden = picking;
+  browse.textContent = start || tree ? 'Папки' : 'Структура';
+  browse.onclick = () => go(start || tree ? 'folder' : 'project', root, root);
   const caption = picking ? 'Выбор папки' : path === root ? 'Содержимое проекта' : baseName(path);
   head(tree ? baseName(path).replace(SUFFIX, '') : caption, picking ? (path === '/' ? 'Яндекс Диск' : path) : '');
   main.replaceChildren(el('p', { className: 'center', textContent: 'Загрузка…' }));
   try {
-    const view = tree ? await project(path) : await folder(path, picking, root);
+    const view = tree ? await project(path) : start ? await projectStart(path) : await folder(path, picking, root);
     if (mine !== turn) return;
     if (picking && path !== '/') {
       choose.hidden = false;
       choose.textContent = paths.includes(path) ? 'Открыть проект' : 'Выбрать папку';
       choose.onclick = () => {
         save([...new Set([...projects(), path])]);
-        go('folder', path, path);
+        go('project', path, path);
       };
     }
     if (view.head) head(...view.head);
@@ -127,6 +135,18 @@ async function route() {
       el('p', { className: 'error', textContent: e.message }),
       el('button', { className: 'primary', textContent: 'Повторить', onclick: route })));
   }
+}
+
+/** Начало проекта: одна структура открывается сразу, из нескольких предлагается выбрать. */
+async function projectStart(root) {
+  const found = (await disk.list(root)).filter(i => i.type === 'file' && isTreeFile(i.name));
+  if (found.length === 1) return project(root + '/' + found[0].name);
+  if (!found.length) return { head: [baseName(root)], node: el('p', { className: 'center',
+    textContent: 'В папке проекта нет файла структуры. Его создаёт менеджер на компьютере, когда читает сборку. PDF можно открыть через «Папки».' }) };
+  return { head: ['Выберите структуру'], node: el('div', {}, ...found.map(f =>
+    el('button', { className: 'line', onclick: () => go('tree', root + '/' + f.name, root) },
+      el('span', { className: 'icon asm', ariaHidden: 'true' }),
+      el('span', { className: 'text', textContent: f.name.normalize('NFC').replace(SUFFIX, '') })))) };
 }
 
 async function folder(path, picking, root) {
@@ -245,8 +265,40 @@ function choosePdf(r, toDisk) {
   dialog.showModal();
 }
 
-async function openPdf(path) {
+let closeView = null;
+
+function openPdf(path) {
   if (!path) return toast('Этот PDF лежит вне Яндекс Диска, с телефона он недоступен.');
+  // Отдельная запись истории: кнопка и жест «Назад» закрывают просмотр, а дерево остаётся на месте.
+  history.pushState({ pdf: path }, '');
+  showPdf(path);
+}
+
+function showPdf(path) {
+  closeView?.();
+  closeView = openViewer({
+    name: baseName(path).replace(/\.pdf$/i, ''),
+    read: () => disk.readBytes(path),
+    close: () => history.back(),
+    failed: e => {
+      if (e instanceof disk.AuthError) {
+        queueMicrotask(() => { hidePdf(); showLogin(e.message); });
+        return '';
+      }
+      return el('div', { className: 'center' },
+        el('p', { className: 'error', textContent: e.message }),
+        el('button', { className: 'primary', textContent: 'Открыть в новой вкладке', onclick: () => openTab(path) }));
+    },
+  });
+}
+
+function hidePdf() {
+  closeView?.();
+  closeView = null;
+}
+
+/** Запасной путь: PDF показывает или скачивает сам браузер. */
+async function openTab(path) {
   // Вкладка открывается сразу по нажатию, иначе браузер посчитает её всплывающим окном.
   const tab = window.open('', '_blank');
   if (!tab) return toast('Браузер не дал открыть вкладку. Разрешите всплывающие окна для этой страницы.');
@@ -256,7 +308,7 @@ async function openPdf(path) {
     tab.location.replace(await disk.link(path));
   } catch (e) {
     tab.close();
-    if (e instanceof disk.AuthError) showLogin(e.message);
+    if (e instanceof disk.AuthError) { hidePdf(); showLogin(e.message); }
     else toast(e.message);
   }
 }
@@ -264,4 +316,12 @@ async function openPdf(path) {
 exit.onclick = () => { disk.logout(); localStorage.removeItem(PROJECTS); localStorage.removeItem('okbsp.last'); history.replaceState(null, '', location.pathname); showLogin(); };
 const problem = disk.finishLogin();
 addEventListener('hashchange', route);
-if (problem) showLogin(problem); else route();
+addEventListener('popstate', e => {
+  hidePdf();
+  if (e.state?.pdf && disk.loggedIn()) showPdf(e.state.pdf);
+});
+if (problem) showLogin(problem);
+else {
+  route();
+  if (history.state?.pdf && disk.loggedIn()) showPdf(history.state.pdf);
+}

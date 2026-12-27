@@ -6,7 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#cbd1db">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.yandex.ru https://*.yandex.net; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; font-src 'self' data: blob:; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://*.yandex.ru https://*.yandex.net; base-uri 'none'; form-action 'none'">
 <title>Проекты ОКБСП</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="app.css">
@@ -20,6 +20,7 @@
   <div class="bar" hidden>
   <button id="back" aria-label="Назад к папке" hidden>‹</button>
   <div><h1>Проекты ОКБСП</h1><small id="sub"></small></div>
+  <button id="browse" hidden>Папки</button>
   <button id="choose" hidden>Выбрать папку</button>
   </div>
 </header>

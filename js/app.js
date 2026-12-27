@@ -11,6 +11,9 @@ const finder = document.querySelector('.finder');
 const search = document.querySelector('#search');
 const number = document.querySelector('#number');
 const chips = document.querySelector('.chips');
+const mode = document.querySelector('#mode');
+const LIST = 'okbsp.list';
+const isList = () => localStorage.getItem(LIST) === '1';
 const DECIMAL = 'okbsp.decimal';
 const isDecimal = () => localStorage.getItem(DECIMAL) === '1';
 function showNumber() {
@@ -143,6 +146,7 @@ async function route() {
     finder.hidden = !view.find;
     chips.replaceChildren(...(view.chips ?? []));
     search.oninput = () => view.find(search.value);
+    mode.onclick = () => { localStorage.setItem(LIST, isList() ? '0' : '1'); view.refresh(); };
     number.onclick = () => { localStorage.setItem(DECIMAL, isDecimal() ? '0' : '1'); showNumber(); view.refresh(); };
     scrollTo(0, 0);
   } catch (e) {
@@ -366,7 +370,11 @@ async function project(path) {
   /** Поиск, чипсы и сортировка показывают плоский список, дерево под ним остаётся как было. */
   function list() {
     const match = matcher(query);
-    const flat = !!match || !!sorting || !!chosen.size;
+    // Поиск, чипсы и сортировка бывают только списком: пока они включены, переключать нечего.
+    const forced = !!match || !!sorting || !!chosen.size;
+    const flat = forced || isList();
+    mode.disabled = forced;
+    mode.textContent = flat ? 'Список' : 'Дерево';
     body.hidden = flat;
     results.hidden = !flat;
     if (!flat) return results.replaceChildren();
@@ -382,6 +390,7 @@ async function project(path) {
       ...found.slice(0, LIMIT).map(({ r, parent }) => line(r, { top: !parent, where: parent ? 'в: ' + (parent.name || parent.mark) : '' })));
     scrollTo(0, 0);
   }
+  list();
   const root = kids(null)[0];
   return { node, chips: buttons, find: all.length ? text => { query = text; list(); } : null, refresh: list, head: [root?.name || baseName(path).replace(SUFFIX, ''), tree.stamp ? 'Структура от ' + tree.stamp : ''] };
 }

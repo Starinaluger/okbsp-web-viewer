@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { branchOrder, childrenOf, compareBy, designation, diskPaths, isTreeFile, isVirtual, mainPdf, matcher, parse, pdfLabel, typeLabel } from '../js/tree.js';
+import { branchOrder, chipMatch, childrenOf, compareBy, designation, diskPaths, isTreeFile, isVirtual, mainPdf, matcher, parse, pdfLabel, typeLabel, withSpecs } from '../js/tree.js';
 
 const home = 'C:\\Users\\Ivan\\YandexDisk\\Work\\PROJECTS\\17_Demo';
 const tree = { home, folder: home + '\\01 РКД' };
@@ -57,6 +57,27 @@ test('подписи СБ и СП, PDF с именем модели', () => {
   const a = { type: 'Сборка', mark: 'АБ.1', file: 'АБ.1 Блок.a3d', pdf: ['АБ.1СБ Блок.pdf', 'АБ.1 Блок.pdf', 'АБ.1Э4 Блок.pdf'] };
   assert.deepEqual(a.pdf.map(p => pdfLabel(a, p)), ['СБ', 'СП', '']);
   assert.equal(mainPdf({ mark: 'АБ.2', file: 'АБ.2 Ось.m3d', pdf: ['АБ.2 Ось_старая.pdf', 'АБ.2 Ось.pdf'] }), 'АБ.2 Ось.pdf');
+});
+test('строки спецификаций стоят первыми в своей сборке', () => {
+  const pdf = ['АБ.1-Блок.pdf', 'АБ.1СБ Блок.pdf', 'АБ.1ГЧ Блок.pdf', 'АБ.1-01Э5 Блок.pdf', 'АБ.12 Вал.pdf'];
+  const rows = withSpecs(parse(JSON.stringify({ rows: [
+    { id: 0, parent: null, type: 'Сборка', name: 'Блок', mark: 'АБ.1', file: 'АБ.1 Блок.a3d', pdf },
+    { id: 1, parent: 0, type: 'Деталь', name: 'Ось', mark: 'АБ.2', file: 'АБ.2 Ось.m3d', pdf: ['АБ.2 Ось.pdf'] },
+    { id: 2, parent: 0, type: 'Сборка', name: 'Узел', mark: 'АБ.3', file: 'АБ.3 Узел.a3d', docs: ['АБ.3 Узел.cdw'], pdf: ['АБ.3 Узел.pdf'] },
+    { id: 3, parent: 0, type: 'Сборка', name: 'Скрытый', mark: 'АБ.4', excluded: true, pdf: ['АБ.4 Скрытый.pdf'] },
+  ] })).rows);
+  const kids = childrenOf(rows);
+  assert.deepEqual(branchOrder(kids('0')).map(r => [r.type, r.name]), [['Спецификация', 'Спецификация'], ['Деталь', 'Ось'], ['Сборка', 'Узел']]);
+  assert.deepEqual(branchOrder(kids('0'))[0].pdf, [pdf[0]]);
+  assert.deepEqual(kids('2'), []);
+  assert.ok(matcher('спецификация блок')(kids('0').find(r => r.type === 'Спецификация')));
+});
+test('чипсы: подходит любой из выбранных, виртуальные отдельно от деталей', () => {
+  const part = { type: 'Деталь', file: 'а.m3d' }, virtual = { type: 'Деталь', file: '' };
+  assert.ok(chipMatch(part, new Set(['Детали', 'ПКИ'])));
+  assert.ok(!chipMatch(virtual, new Set(['Детали'])));
+  assert.ok(chipMatch(virtual, new Set(['Виртуальные'])));
+  assert.ok(!chipMatch(part, new Set()));
 });
 test('тип и 3D-модель', () => {
   const [a, b, c] = parse(JSON.stringify({ rows: [{ type: 'Сборка', file: 'a.a3d', docs: ['a.CDW'] }, { type: 'Деталь', file: '' }, { type: 'Крепёж' }] })).rows;

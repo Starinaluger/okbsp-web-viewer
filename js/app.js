@@ -1,6 +1,6 @@
 import * as disk from './disk.js';
 import { openViewer } from './pdf.js';
-import { branchOrder, childrenOf, compareBy, designation, diskPaths, fmtQty, isTreeFile, isVirtual, mainPdf, matcher, parse, pdfLabel, SUFFIX, typeLabel } from './tree.js';
+import { branchOrder, chipMatch, CHIPS, childrenOf, compareBy, designation, diskPaths, fmtQty, isTreeFile, isVirtual, mainPdf, matcher, parse, pdfLabel, SUFFIX, typeLabel, withSpecs } from './tree.js';
 
 const PROJECTS = 'okbsp.projects';
 const tabs = document.querySelector('nav');
@@ -10,6 +10,7 @@ const browse = document.querySelector('#browse');
 const finder = document.querySelector('.finder');
 const search = document.querySelector('#search');
 const number = document.querySelector('#number');
+const chips = document.querySelector('.chips');
 const DECIMAL = 'okbsp.decimal';
 const isDecimal = () => localStorage.getItem(DECIMAL) === '1';
 function showNumber() {
@@ -140,6 +141,7 @@ async function route() {
     if (view.head) head(...view.head);
     main.replaceChildren(view.node);
     finder.hidden = !view.find;
+    chips.replaceChildren(...(view.chips ?? []));
     search.oninput = () => view.find(search.value);
     number.onclick = () => { localStorage.setItem(DECIMAL, isDecimal() ? '0' : '1'); showNumber(); view.refresh(); };
     scrollTo(0, 0);
@@ -189,6 +191,7 @@ const ICONS = {
   asm: cube(12, 6.8, 5.2) + cube(6.6, 16.6, 5.2) + cube(17.4, 16.6, 5.2),
   sheet: 'M5 2H15L20 7V22H5ZM15 2V7H20M8 12H17M8 16H15',
   fast: 'M7 3H17V7H7ZM10 7V19L12 22L14 19V7M10 12L14 10M10 16L14 14',
+  spec: 'M4 3H20V21H4ZM4 8H20M9 8V21M12 12H17M12 16H17',
   buy: 'M7 7H17V17H7ZM9 3V7M12 3V7M15 3V7M9 17V21M12 17V21M15 17V21M3 9H7M3 12H7M3 15H7M17 9H21M17 12H21M17 15H21',
 };
 function icon(name, style = '') {
@@ -201,7 +204,7 @@ function icon(name, style = '') {
   svg.append(path);
   return svg;
 }
-const KIND = { 'Сборка': 'asm', 'Крепёж': 'fast', 'ПКИ': 'buy' };
+const KIND = { 'Сборка': 'asm', 'Крепёж': 'fast', 'ПКИ': 'buy', 'Спецификация': 'spec' };
 
 function badge(r, top) {
   const style = top ? 'root' : KIND[r.type] ?? 'part';
@@ -262,14 +265,17 @@ function columnHeaders(onSort) {
 
 async function project(path) {
   const tree = parse(await disk.readText(path));
-  const children = childrenOf(tree.rows);
-  const kids = id => branchOrder(children(id));
+  const children = childrenOf(withSpecs(tree.rows));
+  // Выбранные чипсы показывают список, убранные прячут свои строки вместе с составом.
+  const chosen = new Set(), removed = new Set();
+  const kids = id => branchOrder(children(id)).filter(r => id === null || !chipMatch(r, removed));
   const toDisk = diskPaths(tree, parentDir(path));
   const body = el('div');
   const results = el('div', { hidden: true });
   let query = '', sorting = null;
   const node = el('div', { className: 'structure' }, columnHeaders((key, direction) => { sorting = key ? { key, direction } : null; list(); }), body, results);
-  const all = [];
+  let all = [];
+  const opened = new Map();
   let selected = null;
 
   /** Строка таблицы. Нажатие открывает PDF, у сборки без PDF раскрывает состав. */
@@ -283,27 +289,29 @@ async function project(path) {
       else if (toggle) toggle();
       else toast(r.cdw ? 'PDF нет, есть только чертёж КОМПАС (CDW).' : 'У позиции нет чертежа.');
     };
+    const spec = r.type === 'Спецификация';
     const text = el('span', { className: 'text' }, label);
     // Оба номера в разметке, лишний скрывает переключатель «Внутр. / Децим.».
     const inner = designation(r, false), decimal = designation(r, true);
     if (inner && inner !== label) text.append(el('small', { className: 'inner', textContent: inner }));
     if (decimal && decimal !== label) text.append(el('small', { className: 'decimal', textContent: decimal }));
+    if (r.note) text.append(el('small', { className: 'where', textContent: r.note }));
     if (where) text.append(el('small', { className: 'where', textContent: where }));
     const slot = (style, title, child) => el('span', { className: 'slot ' + style, title }, child);
-    const model = r.file ? slot('has', 'Есть 3D-модель', icon(r.type === 'Сборка' ? 'asm' : 'part', 'model'))
+    const model = spec ? slot('', '', '') : r.file ? slot('has', 'Есть 3D-модель', icon(r.type === 'Сборка' ? 'asm' : 'part', 'model'))
       : isVirtual(r) ? slot('virtual', 'Виртуальная: нет файла модели', 'вирт') : slot('off', 'Нет файла 3D-модели', icon('part'));
-    const drawing = r.cdw ? slot('has', 'Есть чертёж КОМПАС', icon('sheet', 'drawing')) : slot('off', 'Нет чертежа КОМПАС', icon('sheet'));
+    const drawing = spec ? slot('', '', '') : r.cdw ? slot('has', 'Есть чертёж КОМПАС', icon('sheet', 'drawing')) : slot('off', 'Нет чертежа КОМПАС', icon('sheet'));
     const doc = r.pdf.length > 1
       ? el('button', { className: 'slot pdf', ariaLabel: 'Выбрать PDF: ' + label,
         onclick: e => { e.stopPropagation(); choosePdf(r, toDisk); } }, 'PDF', el('small', { textContent: r.pdf.length + ' шт' }))
       : pdf ? slot('pdf', 'Есть PDF', 'PDF') : slot('off', 'Нет PDF', '—');
-    const row = el('div', { className: 'row' + (pdf || toggle ? ' active' : '') + (r.type === 'Сборка' ? ' group' : ''), onclick: act },
+    const row = el('div', { className: 'row' + (pdf || toggle ? ' active' : '') + (r.type === 'Сборка' ? ' group' : spec ? ' spec' : ''), onclick: act },
       el('div', { className: 'title' }, lead,
         el('span', { className: 'kind ' + (top ? 'root' : KIND[r.type] ?? 'part') }, icon(KIND[r.type] ?? 'part')),
         el('button', { className: 'name', title: pdf ? 'Открыть PDF' : '' }, text)),
       badge(r, top),
       el('span', { className: 'cell docs' }, model, drawing, doc),
-      el('span', { className: 'cell qty', textContent: fmtQty(r.qty), title: 'Количество в сборке' }));
+      el('span', { className: 'cell qty', textContent: spec ? '' : fmtQty(r.qty), title: spec ? '' : 'Количество в сборке' }));
     return row;
   }
 
@@ -314,6 +322,7 @@ async function project(path) {
     const open = show => {
       if (!filled) { filled = true; for (const c of inside) add(branch, c, depth + 1); }
       branch.hidden = !show;
+      opened.set(r.id, show);
       lead.ariaExpanded = String(show);
       lead.ariaLabel = (show ? 'Свернуть: ' : 'Раскрыть: ') + (r.name || r.mark);
     };
@@ -324,33 +333,57 @@ async function project(path) {
     const item = el('div', { className: depth ? 'item' : 'item first' }, line(r, { top: !depth, lead, toggle }), branch);
     item.style.setProperty('--d', Math.min(depth, 6));
     into.append(item);
-    if (toggle) open(depth === 0);
+    if (toggle) open(opened.get(r.id) ?? depth === 0);
   }
-  (function walk(id, parent) { for (const r of kids(id)) { all.push({ r, parent }); walk(r.id, r); } })(null, null);
-  for (const r of kids(null)) add(body, r, 0);
+  function build() {
+    all = [];
+    (function walk(id, parent) { for (const r of kids(id)) { all.push({ r, parent }); walk(r.id, r); } })(null, null);
+    body.replaceChildren();
+    for (const r of kids(null)) add(body, r, 0);
+  }
+  build();
+  const buttons = CHIPS.map(([name, hit]) => [name, all.filter(x => hit(x.r)).length]).filter(([, count]) => count).map(([name, count]) => {
+    const button = el('button', { className: 'chip', ariaPressed: 'false', title: 'Нажатие — показать, долгое нажатие или правая кнопка — убрать' }, name, el('small', { textContent: count }));
+    let timer, held = false;
+    const set = (to, other) => {
+      const before = removed.size || removed.has(name);
+      if (!to.delete(name)) to.add(name);
+      other.delete(name);
+      button.ariaPressed = String(chosen.has(name));
+      button.classList.toggle('without', removed.has(name));
+      if (before || to === removed) build();
+      list();
+    };
+    const hold = () => { clearTimeout(timer); if (!held) { held = true; set(removed, chosen); } };
+    button.onpointerdown = e => { held = false; if (e.pointerType === 'touch') timer = setTimeout(hold, 500); };
+    button.onpointerup = button.onpointercancel = button.onpointerleave = () => clearTimeout(timer);
+    button.oncontextmenu = e => { e.preventDefault(); if (e.pointerType !== 'touch') held = false; hold(); held = e.pointerType === 'touch'; };
+    button.onclick = () => { if (held) held = false; else set(chosen, removed); };
+    return button;
+  });
   if (!all.length) node.replaceChildren(el('p', { className: 'center', textContent: 'В структуре нет позиций.' }));
 
-  /** Поиск и сортировка показывают плоский список, дерево под ним остаётся как было. */
+  /** Поиск, чипсы и сортировка показывают плоский список, дерево под ним остаётся как было. */
   function list() {
     const match = matcher(query);
-    const flat = !!match || !!sorting;
+    const flat = !!match || !!sorting || !!chosen.size;
     body.hidden = flat;
     results.hidden = !flat;
     if (!flat) return results.replaceChildren();
-    const found = match ? all.filter(x => match(x.r)) : all.slice();
+    const found = all.filter(x => (!match || match(x.r)) && (!chosen.size || chipMatch(x.r, chosen)));
     if (sorting) {
       const compare = compareBy(sorting.key, sorting.direction, isDecimal());
       found.sort((a, b) => compare(a.r, b.r));
     }
     const LIMIT = 500;
-    const count = (match ? 'Найдено: ' : 'Позиций: ') + found.length;
+    const count = (match || chosen.size ? 'Найдено: ' : 'Строк: ') + found.length;
     results.replaceChildren(
       el('p', { className: 'hint', role: 'status', textContent: found.length > LIMIT ? `${count}, показаны первые ${LIMIT}` : count }),
       ...found.slice(0, LIMIT).map(({ r, parent }) => line(r, { top: !parent, where: parent ? 'в: ' + (parent.name || parent.mark) : '' })));
     scrollTo(0, 0);
   }
   const root = kids(null)[0];
-  return { node, find: all.length ? text => { query = text; list(); } : null, refresh: list, head: [root?.name || baseName(path).replace(SUFFIX, ''), tree.stamp ? 'Структура от ' + tree.stamp : ''] };
+  return { node, chips: buttons, find: all.length ? text => { query = text; list(); } : null, refresh: list, head: [root?.name || baseName(path).replace(SUFFIX, ''), tree.stamp ? 'Структура от ' + tree.stamp : ''] };
 }
 
 function choosePdf(r, toDisk) {

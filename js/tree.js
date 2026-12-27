@@ -14,6 +14,7 @@ export function parse(text) {
     name: r.name || '', mark: r.mark || '', type: r.type || '', qty: r.qty ?? 1,
     excluded: !!r.excluded, pdf: (r.pdf || []).filter(Boolean),
     file: fileName(r.file || ''), cdw: (r.docs || []).some(d => /\.cdw$/i.test(d)),
+    docs: (r.docs || []).map(fileName),
   }));
   return { stamp: o.stamp || '', folder: o.folder || '', home: o.home || '', rows };
 }
@@ -34,7 +35,7 @@ export function childrenOf(rows) {
 /** Короткая подпись типа, как в настольном менеджере. */
 export function typeLabel(r, top) {
   if (/^сбор/i.test(r.type)) return top ? 'СБ' : 'Под';
-  return { 'Деталь': 'Дет', 'Крепёж': 'Креп', 'ПКИ': 'ПКИ' }[r.type] ?? (r.type || '—');
+  return { 'Деталь': 'Дет', 'Крепёж': 'Креп', 'ПКИ': 'ПКИ', 'Спецификация': 'СП' }[r.type] ?? (r.type || '—');
 }
 
 /**
@@ -47,7 +48,7 @@ export const isVirtual = r => !r.file && r.type === 'Деталь';
 const GROUPS = ['Спецификация', 'Деталь', 'ПКИ', 'Крепёж', 'Сборка'];
 export const branchOrder = rows => rows.slice().sort((a, b) => GROUPS.indexOf(a.type) - GROUPS.indexOf(b.type));
 
-/** Внутренний индекс из имени файла модели: АШСД.09.00.01. */
+/** Внутренний индекс из имени файла модели: АБВГ.09.00.01. */
 export const shortIndex = r => r.file.match(/^[А-ЯЁA-Z]{2,}\.[\dА-ЯЁA-Z.-]*\d(?![\dА-ЯЁа-яёA-Za-z])/)?.[0] ?? '';
 /** Обозначение для показа: внутренний индекс или децимальный номер, а без нужного — другое. */
 export const designation = (r, decimal) => (decimal ? r.mark || shortIndex(r) : shortIndex(r) || r.mark);
@@ -72,7 +73,7 @@ function marks(r) {
   const index = r.file.match(/^\S*?\d\S*?(?=[\s-]\D|\.\w+$)/)?.[0] ?? '';
   return [r.mark.normalize('NFC'), index].filter(Boolean);
 }
-/** 3 — свой сборочный чертёж, 2 — свой документ (2.5, если назван как модель), 1 — похожее обозначение (АШСД.12 вместо АШСД.1, ГЧ, УЧ), 0 — чужой. */
+/** 3 — свой сборочный чертёж, 2 — свой документ (2.5, если назван как модель), 1 — похожее обозначение (АБ.12 вместо АБ.1, ГЧ, УЧ), 0 — чужой. */
 function rank(r, p) {
   const n = fileName(p);
   return Math.max(0, ...marks(r).filter(m => n.startsWith(m)).map(m => {
@@ -81,11 +82,35 @@ function rank(r, p) {
   }));
 }
 const isAssemblyDrawing = (r, p) => rank(r, p) === 3;
-/** Подпись PDF сборки в списке: СБ или СП. Спецификация — свой документ без букв рядом со сборочным чертежом. */
-export function pdfLabel(r, p) {
-  if (isAssemblyDrawing(r, p)) return 'СБ';
-  return /^сбор/i.test(r.type) && rank(r, p) >= 2 && r.pdf.some(x => isAssemblyDrawing(r, x)) ? 'СП' : '';
+/**
+ * Спецификация сборки: PDF с обозначением сборки без букв и номера исполнения (СБ, ГЧ, -01Э5).
+ * Файлов SPW в JSON нет. PDF, названный как чертёж CDW, сделан с чертежа.
+ */
+function isSpec(r, p) {
+  const n = fileName(p), own = rank(r, p);
+  return /^сбор/i.test(r.type) && own >= 2 && own < 3
+    && !marks(r).some(m => n.startsWith(m) && /^-\d/.test(n.slice(m.length)))
+    && !(r.docs ?? []).some(d => stem(d).toLowerCase() === stem(n).toLowerCase());
 }
+/** Подпись PDF сборки в списке: СБ или СП. */
+export const pdfLabel = (r, p) => isAssemblyDrawing(r, p) ? 'СБ' : isSpec(r, p) ? 'СП' : '';
+
+/** Строки спецификаций, как в «Структуре» менеджера: каждая стоит первой в составе своей сборки. */
+export function withSpecs(rows) {
+  return rows.flatMap(r => [r, ...r.pdf.filter(p => isSpec(r, p)).map((p, i, list) => ({
+    id: `сп:${r.id}:${i}`, parent: r.id, name: 'Спецификация', mark: r.mark, type: 'Спецификация', qty: null,
+    excluded: r.excluded, pdf: [p], file: r.file, cdw: false, docs: [], note: list.length > 1 ? fileName(p) : '',
+  }))]);
+}
+
+/** Чипсы-фильтры, как в менеджере. «Исключённых», комментариев и замечаний в файле для телефона нет или они скрыты. */
+export const CHIPS = [
+  ['Сборки', r => r.type === 'Сборка'], ['Спецификации', r => r.type === 'Спецификация'],
+  ['Детали', r => r.type === 'Деталь' && !isVirtual(r)], ['Крепёж', r => r.type === 'Крепёж'],
+  ['ПКИ', r => r.type === 'ПКИ'], ['Виртуальные', isVirtual],
+];
+/** Строка подходит хотя бы под один из выбранных чипсов. */
+export const chipMatch = (r, names) => CHIPS.some(([name, hit]) => names.has(name) && hit(r));
 
 /** PDF, который открывается нажатием на строку: свой чертёж важнее чужого, сборочный важнее спецификации. */
 export const mainPdf = r => r.pdf.reduce((best, p) => best === null || rank(r, p) > rank(r, best) ? p : best, null);
